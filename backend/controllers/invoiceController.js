@@ -1,14 +1,28 @@
-import mongoose from "mongoose";
-import Invoice from "../models/invoiceModel.js";
+import crypto from "node:crypto";
 import path from "path";
+import prisma from "../config/db.js";
 
 const API_BASE = "http://localhost:4000";
+const VALID_STATUSES = new Set(["draft", "unpaid", "paid", "overdue"]);
+
+function serializeInvoice(inv) {
+  if (!inv) return null;
+  return {
+    ...inv,
+    _id: inv.id,
+  };
+}
+
+function normalizeStatus(status, fallback = "draft") {
+  if (!status) return fallback;
+  const s = String(status).trim().toLowerCase();
+  return VALID_STATUSES.has(s) ? s : fallback;
+}
 
 function computeTotals(items = [], taxPercent = 0) {
   const safe = Array.isArray(items) ? items.filter(Boolean) : [];
   const subtotal = safe.reduce(
-    (sum, item) =>
-      sum + Number(item.qty || 0) * Number(item.unitPrice || 0),
+    (sum, item) => sum + Number(item.qty || 0) * Number(item.unitPrice || 0),
     0
   );
   const tax = (subtotal * Number(taxPercent || 0)) / 100;
@@ -31,8 +45,13 @@ function parseItemField(val) {
   return [];
 }
 
-function isObjectIdString(val) {
-  return typeof val === "string" && /^[0-9a-fA-F]{24}$/.test(val);
+function isUuidString(val) {
+  return (
+    typeof val === "string" &&
+    /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(
+      val
+    )
+  );
 }
 
 function uploadedFilesToUrls(req) {
@@ -69,9 +88,7 @@ function sanitizeItems(rawItems) {
     .map((item, index) => ({
       id: item?.id ? String(item.id) : String(index + 1),
       description:
-        typeof item?.description === "string"
-          ? item.description.trim()
-          : "",
+        typeof item?.description === "string" ? item.description.trim() : "",
       qty: Number(item?.qty ?? 1),
       unitPrice: Number(item?.unitPrice ?? 0),
     }))
@@ -121,13 +138,16 @@ async function generateUniqueInvoiceNumber(attempts = 8) {
       .padStart(6, "0");
     const candidate = `INV-${ts.slice(-6)}-${suffix}`;
 
-    const exists = await Invoice.exists({ invoiceNumber: candidate });
+    const exists = await prisma.invoice.findUnique({
+      where: { invoiceNumber: candidate },
+      select: { id: true },
+    });
     if (!exists) return candidate;
 
     await new Promise((resolve) => setTimeout(resolve, 2));
   }
 
-  return new mongoose.Types.ObjectId().toString();
+  return `INV-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
 }
 
 // CREATE
@@ -169,8 +189,9 @@ export async function createInvoice(req, res) {
         : null;
 
     if (invoiceNumberProvided) {
-      const duplicate = await Invoice.exists({
-        invoiceNumber: invoiceNumberProvided,
+      const duplicate = await prisma.invoice.findUnique({
+        where: { invoiceNumber: invoiceNumberProvided },
+        select: { id: true },
       });
 
       if (duplicate) {
@@ -181,27 +202,25 @@ export async function createInvoice(req, res) {
       }
     }
 
-    const invoiceNumber =
+    let invoiceNumber =
       invoiceNumberProvided || (await generateUniqueInvoiceNumber());
 
-    const doc = new Invoice({
-      _id: new mongoose.Types.ObjectId(),
+    const baseData = {
       owner: userId,
-      invoiceNumber,
       issueDate: body.issueDate || new Date().toISOString().slice(0, 10),
       dueDate: body.dueDate || "",
       fromBusinessName: body.fromBusinessName || "",
       fromEmail: body.fromEmail || "",
       fromAddress: body.fromAddress || "",
       fromPhone: body.fromPhone || "",
-      fromTaxId: body.fromTaxId || body.fromGst || "", // Support legacy GST field
+      fromTaxId: body.fromTaxId || body.fromGst || "",
       client: normalizeClient(body.client),
       items,
       subtotal: totals.subtotal,
       tax: totals.tax,
       total: totals.total,
       currency: body.currency || "USD",
-      status: body.status ? String(body.status).toLowerCase() : "draft",
+      status: normalizeStatus(body.status, "draft"),
       taxPercent,
       logoDataUrl:
         fileUrls.logoDataUrl || body.logoDataUrl || body.logo || null,
@@ -215,25 +234,31 @@ export async function createInvoice(req, res) {
       signatureName: body.signatureName || "",
       signatureTitle: body.signatureTitle || "",
       notes: body.notes || body.aiSource || "",
-    });
+    };
 
     let saved = null;
     let attempts = 0;
 
     while (attempts < 6) {
       try {
-        saved = await doc.save();
+        saved = await prisma.invoice.create({
+          data: {
+            ...baseData,
+            invoiceNumber,
+          },
+        });
         break;
       } catch (err) {
-        if (
-          err &&
-          err.code === 11000 &&
-          err.keyPattern &&
-          err.keyPattern.invoiceNumber
-        ) {
+        if (err?.code === "P2002" && !invoiceNumberProvided) {
           attempts++;
-          doc.invoiceNumber = await generateUniqueInvoiceNumber();
+          invoiceNumber = await generateUniqueInvoiceNumber();
           continue;
+        }
+        if (err?.code === "P2002") {
+          return res.status(409).json({
+            success: false,
+            message: "Invoice number already exists",
+          });
         }
         throw err;
       }
@@ -249,7 +274,7 @@ export async function createInvoice(req, res) {
     return res.status(201).json({
       success: true,
       message: "Invoice created",
-      data: saved,
+      data: serializeInvoice(saved),
     });
   } catch (err) {
     console.error("createInvoice error:", err);
@@ -272,26 +297,34 @@ export async function getInvoices(req, res) {
       });
     }
 
-    const q = { owner: userId };
+    const where = { owner: userId };
 
-    if (req.query.status) q.status = req.query.status;
-    if (req.query.invoiceNumber) q.invoiceNumber = req.query.invoiceNumber;
+    if (req.query.status) where.status = String(req.query.status).toLowerCase();
+    if (req.query.invoiceNumber)
+      where.invoiceNumber = String(req.query.invoiceNumber);
+
+    let invoices = await prisma.invoice.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+    });
 
     if (req.query.search) {
-      const search = req.query.search.trim();
-      q.$or = [
-        { fromEmail: { $regex: search, $options: "i" } },
-        { "client.email": { $regex: search, $options: "i" } },
-        { "client.name": { $regex: search, $options: "i" } },
-        { invoiceNumber: { $regex: search, $options: "i" } },
-      ];
+      const search = String(req.query.search).trim().toLowerCase();
+      invoices = invoices.filter((inv) => {
+        const client =
+          inv.client && typeof inv.client === "object" ? inv.client : {};
+        return (
+          String(inv.fromEmail || "").toLowerCase().includes(search) ||
+          String(inv.invoiceNumber || "").toLowerCase().includes(search) ||
+          String(client.name || "").toLowerCase().includes(search) ||
+          String(client.email || "").toLowerCase().includes(search)
+        );
+      });
     }
-
-    const invoices = await Invoice.find(q).sort({ createdAt: -1 }).lean();
 
     return res.status(200).json({
       success: true,
-      data: invoices,
+      data: invoices.map(serializeInvoice),
     });
   } catch (err) {
     console.error("GETINVOICE ERROR:", err);
@@ -315,9 +348,9 @@ export async function getInvoiceById(req, res) {
 
     const { id } = req.params;
 
-    let inv;
-    if (isObjectIdString(id)) inv = await Invoice.findById(id);
-    else inv = await Invoice.findOne({ invoiceNumber: id });
+    const inv = isUuidString(id)
+      ? await prisma.invoice.findUnique({ where: { id } })
+      : await prisma.invoice.findUnique({ where: { invoiceNumber: id } });
 
     if (!inv) {
       return res.status(404).json({
@@ -335,7 +368,7 @@ export async function getInvoiceById(req, res) {
 
     return res.status(200).json({
       success: true,
-      data: inv,
+      data: serializeInvoice(inv),
     });
   } catch (err) {
     console.error("GETINVOICEBYID ERROR:", err);
@@ -360,11 +393,11 @@ export async function updateInvoice(req, res) {
     const { id } = req.params;
     const body = req.body || {};
 
-    const query = isObjectIdString(id)
-      ? { _id: id, owner: userId }
-      : { invoiceNumber: id, owner: userId };
-
-    const existing = await Invoice.findOne(query);
+    const existing = await prisma.invoice.findFirst({
+      where: isUuidString(id)
+        ? { id, owner: userId }
+        : { invoiceNumber: id, owner: userId },
+    });
 
     if (!existing) {
       return res.status(404).json({
@@ -377,11 +410,12 @@ export async function updateInvoice(req, res) {
       body.invoiceNumber &&
       String(body.invoiceNumber).trim() !== existing.invoiceNumber
     ) {
-      const conflict = await Invoice.findOne({
-        invoiceNumber: String(body.invoiceNumber).trim(),
+      const conflict = await prisma.invoice.findUnique({
+        where: { invoiceNumber: String(body.invoiceNumber).trim() },
+        select: { id: true },
       });
 
-      if (conflict && String(conflict._id) !== String(existing._id)) {
+      if (conflict && conflict.id !== existing.id) {
         return res.status(409).json({
           success: false,
           message: "Invoice number already exists",
@@ -426,7 +460,7 @@ export async function updateInvoice(req, res) {
       fromEmail: body.fromEmail ?? existing.fromEmail,
       fromAddress: body.fromAddress ?? existing.fromAddress,
       fromPhone: body.fromPhone ?? existing.fromPhone,
-      fromTaxId: body.fromTaxId ?? body.fromGst ?? existing.fromTaxId ?? existing.fromGst,
+      fromTaxId: body.fromTaxId ?? body.fromGst ?? existing.fromTaxId,
       client:
         body.client !== undefined
           ? normalizeClient(body.client)
@@ -436,9 +470,7 @@ export async function updateInvoice(req, res) {
       tax: totals.tax,
       total: totals.total,
       currency: body.currency ?? existing.currency,
-      status: body.status
-        ? String(body.status).toLowerCase()
-        : existing.status,
+      status: normalizeStatus(body.status, existing.status),
       taxPercent,
       logoDataUrl:
         fileUrls.logoDataUrl ??
@@ -460,16 +492,15 @@ export async function updateInvoice(req, res) {
       notes: body.notes ?? body.aiSource ?? existing.notes,
     };
 
-    const updated = await Invoice.findByIdAndUpdate(
-      existing._id,
-      { $set: update },
-      { new: true, runValidators: true }
-    );
+    const updated = await prisma.invoice.update({
+      where: { id: existing.id },
+      data: update,
+    });
 
     return res.status(200).json({
       success: true,
       message: "Invoice updated",
-      data: updated,
+      data: serializeInvoice(updated),
     });
   } catch (err) {
     console.error("updateInvoice error:", err);
@@ -494,11 +525,12 @@ export async function deleteInvoice(req, res) {
 
     const { id } = req.params;
 
-    const query = isObjectIdString(id)
-      ? { _id: id, owner: userId }
-      : { invoiceNumber: id, owner: userId };
-
-    const found = await Invoice.findOne(query);
+    const found = await prisma.invoice.findFirst({
+      where: isUuidString(id)
+        ? { id, owner: userId }
+        : { invoiceNumber: id, owner: userId },
+      select: { id: true },
+    });
 
     if (!found) {
       return res.status(404).json({
@@ -507,7 +539,7 @@ export async function deleteInvoice(req, res) {
       });
     }
 
-    await Invoice.deleteOne({ _id: found._id });
+    await prisma.invoice.delete({ where: { id: found.id } });
 
     return res.status(200).json({
       success: true,

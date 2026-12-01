@@ -1,0 +1,78 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id              String           @id @default(uuid())
+  name            String
+  email           String           @unique
+  passwordHash    String
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  invoices        Invoice[]
+  businessProfile BusinessProfile?
+
+  @@map("users")
+}
+
+model BusinessProfile {
+  id                  String   @id @default(uuid())
+  owner               String   @unique
+  user                User     @relation(fields: [owner], references: [id], onDelete: Cascade)
+  businessName        String
+  email               String   @default("")
+  address             String   @default("")
+  phone               String   @default("")
+  taxId               String   @default("")
+  logoUrl             String?
+  stampUrl            String?
+  signatureUrl        String?
+  signatureOwnerName  String   @default("")
+  signatureOwnerTitle String   @default("")
+  defaultTaxPercent   Float    @default(0)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@index([owner])
+  @@map("business_profiles")
+}
+
+model Invoice {
+  id               String   @id @default(uuid())
+  owner            String
+  user             User     @relation(fields: [owner], references: [id], onDelete: Cascade)
+  invoiceNumber    String   @unique
+  issueDate        String
+  dueDate          String   @default("")
+  fromBusinessName String   @default("")
+  fromEmail        String   @default("")
+  fromAddress      String   @default("")
+  fromPhone        String   @default("")
+  fromTaxId        String   @default("")
+  client           Json     @default("{}")
+  items            Json     @default("[]")
+  currency         String   @default("USD")
+  status           String   @default("draft")
+  logoDataUrl      String?
+  stampDataUrl     String?
+  signatureDataUrl String?
+  signatureName    String   @default("")
+  signatureTitle   String   @default("")
+  taxPercent       Float    @default(0)
+  subtotal         Float    @default(0)
+  tax              Float    @default(0)
+  total            Float    @default(0)
+  notes            String   @default("")
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@index([owner])
+  @@index([invoiceNumber])
+  @@map("invoices")
+}
+

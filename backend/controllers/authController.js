@@ -1,20 +1,21 @@
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import validator from "validator";
-import User from "../models/userModel.js";
+import prisma from "../config/db.js";
 import { JWT_SECRET } from "../middleware/requireAuth.js";
 
 const TOKEN_TTL = "7d";
 
 function signToken(user) {
-  return jwt.sign({ sub: user._id.toString(), email: user.email }, JWT_SECRET, {
+  return jwt.sign({ sub: user.id, email: user.email }, JWT_SECRET, {
     expiresIn: TOKEN_TTL,
   });
 }
 
 function publicUser(user) {
   return {
-    id: user._id.toString(),
+    id: user.id,
+    _id: user.id,
     name: user.name,
     email: user.email,
     createdAt: user.createdAt,
@@ -39,16 +40,20 @@ export async function register(req, res) {
     }
 
     const normalizedEmail = String(email).trim().toLowerCase();
-    const existing = await User.findOne({ email: normalizedEmail });
+    const existing = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+    });
     if (existing) {
       return res.status(409).json({ success: false, message: "Email already registered" });
     }
 
     const passwordHash = await bcrypt.hash(String(password), 10);
-    const user = await User.create({
-      name: String(name).trim(),
-      email: normalizedEmail,
-      passwordHash,
+    const user = await prisma.user.create({
+      data: {
+        name: String(name).trim(),
+        email: normalizedEmail,
+        passwordHash,
+      },
     });
 
     return res.status(201).json({
@@ -73,7 +78,9 @@ export async function login(req, res) {
         .json({ success: false, message: "Email and password are required" });
     }
 
-    const user = await User.findOne({ email: String(email).trim().toLowerCase() });
+    const user = await prisma.user.findUnique({
+      where: { email: String(email).trim().toLowerCase() },
+    });
     if (!user) {
       return res.status(401).json({ success: false, message: "Invalid email or password" });
     }
@@ -97,7 +104,9 @@ export async function login(req, res) {
 // GET /api/auth/me  (requires auth)
 export async function me(req, res) {
   try {
-    const user = await User.findById(req.userId);
+    const user = await prisma.user.findUnique({
+      where: { id: req.userId },
+    });
     if (!user) {
       return res.status(404).json({ success: false, message: "User not found" });
     }
