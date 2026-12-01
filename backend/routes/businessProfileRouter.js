@@ -25,28 +25,20 @@ const storage = multer.diskStorage({
 
 const upload = multer({storage});
 
-// create
-businessProfileRouter.post(
-    "/",
-    upload.fields([
-        {name: "logoName", maxCount:1},
-        {name: "stampName", maxCount:1},
-        {name: "signatureNameMeta", maxCount:1},
+const profileUploadFields = upload.fields([
+  { name: "logo", maxCount: 1 },
+  { name: "stamp", maxCount: 1 },
+  { name: "signature", maxCount: 1 },
+  { name: "logoName", maxCount: 1 },
+  { name: "stampName", maxCount: 1 },
+  { name: "signatureNameMeta", maxCount: 1 },
+]);
 
-    ]),
-    createBusinessProfile
-);
+// create
+businessProfileRouter.post("/", profileUploadFields, createBusinessProfile);
 
 // to update
-businessProfileRouter.put(
-    "/:id",
-    upload.fields([
-        {name: "logoName", maxCount:1},
-        {name: "stampName", maxCount:1},
-        {name: "signatureNameMeta", maxCount:1},
-    ]),
-    updateBusinessProfile
-);
+businessProfileRouter.put("/:id", profileUploadFields, updateBusinessProfile);
 
 businessProfileRouter.get("/me", getMyBusinessProfile);
 

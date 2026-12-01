@@ -196,9 +196,9 @@ const BusinessProfile = () => {
       const fd = new FormData();
 
       Object.entries(meta).forEach(([key, value]) => {
-        if (value !== null && value !== undefined) {
-          fd.append(key, value);
-        }
+        if (value === null || value === undefined) return;
+        if (typeof value === "string" && value.startsWith("blob:")) return;
+        fd.append(key, value);
       });
 
       if (files.logo) fd.append("logo", files.logo);
