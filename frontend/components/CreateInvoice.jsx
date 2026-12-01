@@ -251,8 +251,35 @@ export default function CreateInvoice() {
     setItems((arr) => {
       const copy = arr.slice();
       const it = { ...(copy[idx] || {}) };
-      if (key === "description") it.description = value;
-      else it[key] = Number(value) || 0;
+      if (key === "description") {
+        it.description = value;
+      } else if (key === "unitPrice") {
+        const str = String(value);
+        if (str !== "" && !/^\d*\.?\d*$/.test(str)) return arr;
+        it.unitPrice = str;
+      } else if (key === "qty") {
+        const str = String(value);
+        if (str !== "" && !/^\d*$/.test(str)) return arr;
+        it.qty = str;
+      } else {
+        it[key] = Number(value) || 0;
+      }
+      copy[idx] = it;
+      setInvoice((inv) => (inv ? { ...inv, items: copy } : inv));
+      return copy;
+    });
+  }
+  function normalizeItemField(idx, key) {
+    setItems((arr) => {
+      const copy = arr.slice();
+      const it = { ...(copy[idx] || {}) };
+      if (key === "unitPrice") {
+        const n = Number(it.unitPrice);
+        it.unitPrice = Number.isFinite(n) && n >= 0 ? n : 0;
+      } else if (key === "qty") {
+        const n = Number(it.qty);
+        it.qty = Number.isFinite(n) && n > 0 ? n : 1;
+      }
       copy[idx] = it;
       setInvoice((inv) => (inv ? { ...inv, items: copy } : inv));
       return copy;
@@ -655,7 +682,11 @@ export default function CreateInvoice() {
         fromPhone: invoice.fromPhone || "",
         fromTaxId: invoice.fromTaxId || invoice.fromGst || "", // Support legacy GST field
         client: invoice.client || {},
-        items: items || [],
+        items: (items || []).map((it) => ({
+          ...it,
+          qty: Number(it.qty) > 0 ? Number(it.qty) : 1,
+          unitPrice: Number.isFinite(Number(it.unitPrice)) && Number(it.unitPrice) >= 0 ? Number(it.unitPrice) : 0,
+        })),
         currency: invoice.currency || "USD",
         status: invoice.status || "draft",
         taxPercent: Number(invoice.taxPercent ?? 18),
@@ -1222,6 +1253,7 @@ export default function CreateInvoice() {
                         className={createInvoiceStyles.itemsNumberInput}
                         value={String(it?.qty ?? "")}
                         onChange={(e) => updateItem(idx, "qty", e.target.value)}
+                        onBlur={() => normalizeItemField(idx, "qty")}
                         title={String(it?.qty ?? "")}
                         aria-label={`Item ${idx + 1} quantity`}
                       />
@@ -1244,6 +1276,7 @@ export default function CreateInvoice() {
                         onChange={(e) =>
                           updateItem(idx, "unitPrice", e.target.value)
                         }
+                        onBlur={() => normalizeItemField(idx, "unitPrice")}
                         title={String(it?.unitPrice ?? "")}
                         aria-label={`Item ${idx + 1} unit price`}
                       />
