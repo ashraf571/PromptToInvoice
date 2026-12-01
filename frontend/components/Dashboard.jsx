@@ -8,7 +8,7 @@ import KpiCard from '@/components/KpiCard';
 import { EyeIcon, FileText, FileTextIcon } from "lucide-react";
 import StatusBadge from '@/components/StatusBadge';
 
-const API_BASE_URL = 'http://localhost:4000';
+import { API_BASE as API_BASE_URL } from '@/lib/api';
 
 /* normalize client object */
 function normalizeClient(raw) {

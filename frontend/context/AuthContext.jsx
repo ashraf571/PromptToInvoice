@@ -9,7 +9,8 @@ import {
   useState,
 } from "react";
 
-const API_BASE = "http://localhost:4000";
+import { API_BASE } from "@/lib/api";
+
 const TOKEN_KEY = "token";
 
 const AuthContext = createContext(null);
