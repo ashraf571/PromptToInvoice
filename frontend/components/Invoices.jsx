@@ -517,7 +517,7 @@ export default function InvoicesPage() {
                             "Content-Type": "application/json",
                             Authorization: `Bearer ${tokenForCreate}`,
                         },
-                        body: JSON.stringify(aiInvoice.data),
+                        body: JSON.stringify(aiInvoice),
                     });
 
                     if (!createRes.ok) {
@@ -530,8 +530,7 @@ export default function InvoicesPage() {
                             (errJson && (errJson.message || errJson.detail)) ||
                             errText ||
                             `Create failed (${createRes.status})`;
-                        console.error(errMsg);
-                        return;
+                        throw new Error(errMsg);
                     }
 
                     const createJson = await createRes.json().catch(() => null);
