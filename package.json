@@ -7,7 +7,14 @@
     "dev:backend": "cd backend && npm start",
     "dev:frontend": "cd frontend && npm run dev",
     "install:all": "npm install && cd backend && npm install && cd ../frontend && npm install",
-    "start": "npm run dev"
+    "start": "npm run dev",
+    "db:generate": "npm --prefix backend run prisma:generate",
+    "db:migrate": "npm --prefix backend run prisma:migrate",
+    "db:migrate:deploy": "npm --prefix backend run prisma:migrate:deploy",
+    "db:migrate:status": "npm --prefix backend run prisma:migrate:status",
+    "db:migrate:reset": "npm --prefix backend run prisma:migrate:reset",
+    "db:push": "npm --prefix backend run prisma:push",
+    "db:studio": "npm --prefix backend run prisma:studio"
   },
   "keywords": [
     "invoice",
