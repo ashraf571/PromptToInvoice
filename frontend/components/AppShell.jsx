@@ -13,13 +13,17 @@ const AppShell = ({ children }) => {
 
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const [collapsed, setCollapsed] = useState(() => {
+  const [collapsed, setCollapsed] = useState(false);
+  const [sidebarHydrated, setSidebarHydrated] = useState(false);
+
+  useEffect(() => {
     try {
-      return localStorage.getItem("sidebar_collapsed") === "true";
+      setCollapsed(localStorage.getItem("sidebar_collapsed") === "true");
     } catch {
-      return false;
+      /* ignore storage errors */
     }
-  });
+    setSidebarHydrated(true);
+  }, []);
 
   const [scrolled, setScrolled] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
@@ -36,10 +40,11 @@ const AppShell = ({ children }) => {
   }, []);
 
   useEffect(() => {
+    if (!sidebarHydrated) return;
     try {
       localStorage.setItem("sidebar_collapsed", collapsed ? "true" : "false");
     } catch { }
-  }, [collapsed]);
+  }, [collapsed, sidebarHydrated]);
 
   // Lock body scroll when mobile drawer is open
   useEffect(() => {
