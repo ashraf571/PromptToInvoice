@@ -9,7 +9,7 @@ import { useAuth } from '@/context/AuthContext';
 const AppShell = ({ children }) => {
   const router = useRouter();
   const pathname = usePathname();
-  const { signOut, user } = useAuth();
+  const { signOut, user, isGuest, guestSession, endGuestSession } = useAuth();
 
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -64,7 +64,11 @@ const AppShell = ({ children }) => {
   // logout
   const logout = async () => {
     try {
-      await signOut();
+      if (isGuest) {
+        await endGuestSession();
+      } else {
+        await signOut();
+      }
     } catch (error) {
       console.warn('Signout error:', error);
     }
@@ -76,6 +80,7 @@ const AppShell = ({ children }) => {
 
   //  display name helper
   const displayName = (() => {
+    if (isGuest && !user) return "Guest";
     if (!user) return "User";
     const name = user.name || "";
     return name.trim() || (user.email || "").split?.("@")?.[0] || "User";
@@ -409,7 +414,9 @@ const AppShell = ({ children }) => {
           <div className={appShellStyles.userSectionDesktop}>
            <div className={appShellStyles.userInfo}>
             <div className={appShellStyles.userName}>{displayName}</div>
-            <div className={appShellStyles.userEmail}>{user?.email}</div>
+            <div className={appShellStyles.userEmail}>
+              {isGuest ? "Free guest session" : user?.email}
+            </div>
            </div>
 
           <div className={appShellStyles.userAvatarContainer}>
@@ -425,6 +432,36 @@ const AppShell = ({ children }) => {
 
           <main className={appShellStyles.main}>
            <div className={appShellStyles.mainContainer}>
+             {isGuest && (
+               <div className="mb-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50/80 px-4 py-3 text-sm text-blue-950">
+                 <div>
+                   <span className="font-semibold">Guest Mode</span>
+                   {" · "}
+                   <span>
+                     {guestSession?.remainingAiGenerations ?? 0} of{" "}
+                     {guestSession?.aiGenerationLimit ?? 3} free AI invoice
+                     generations remaining.
+                   </span>{" "}
+                   <span className="text-blue-800">
+                     Sign up or log in to keep your invoices permanently.
+                   </span>
+                 </div>
+                 <div className="flex items-center gap-2 shrink-0">
+                   <Link
+                     href="/login"
+                     className="rounded-lg border border-blue-300 bg-white px-3 py-1.5 text-xs font-medium text-blue-900 hover:bg-blue-100 transition-colors"
+                   >
+                     Sign in
+                   </Link>
+                   <Link
+                     href="/signup"
+                     className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 transition-colors"
+                   >
+                     Sign up &amp; Save
+                   </Link>
+                 </div>
+               </div>
+             )}
              {children}
            </div>
           </main>

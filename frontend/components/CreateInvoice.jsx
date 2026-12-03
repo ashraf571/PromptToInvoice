@@ -184,7 +184,7 @@ export default function CreateInvoice() {
   const isEditing = Boolean(id && id !== "new");
 
   // Auth hooks
-  const { getToken, isSignedIn } = useAuth();
+  const { getToken, getAuthHeaders, isSignedIn, isGuest, refreshGuestSession } = useAuth();
 
   // helper to obtain token with a retry
   const obtainToken = useCallback(async () => {
@@ -347,11 +347,9 @@ export default function CreateInvoice() {
       const local = getStoredInvoices();
       if (local.some((x) => x && x.invoiceNumber === candidate)) return true;
 
-      // If we have token, ask server
+      // Ask server with user JWT or guest session token
       try {
-        const token = await obtainToken();
-        const headers = { Accept: "application/json" };
-        if (token) headers["Authorization"] = `Bearer ${token}`;
+        const headers = { Accept: "application/json", ...getAuthHeaders() };
 
         const res = await fetch(
           `${API_BASE}/api/invoices?invoiceNumber=${encodeURIComponent(
@@ -542,9 +540,7 @@ export default function CreateInvoice() {
       if (isEditing && !invoiceFromState) {
         setLoading(true);
         try {
-          const token = await obtainToken();
-          const headers = { Accept: "application/json" };
-          if (token) headers["Authorization"] = `Bearer ${token}`;
+          const headers = { Accept: "application/json", ...getAuthHeaders() };
 
           const res = await fetch(`${API_BASE}/api/invoices/${id}`, {
             method: "GET",
@@ -716,10 +712,8 @@ export default function CreateInvoice() {
           : `${API_BASE}/api/invoices`;
       const method = isEditing && invoice.id ? "PUT" : "POST";
 
-      // try to obtain auth token; if present include Authorization
-      const token = await obtainToken();
-      const headers = { "Content-Type": "application/json" };
-      if (token) headers["Authorization"] = `Bearer ${token}`;
+      // include Authorization (user) or X-Guest-Token (guest)
+      const headers = { "Content-Type": "application/json", ...getAuthHeaders() };
 
       const res = await fetch(endpoint, {
         method,
@@ -778,6 +772,7 @@ export default function CreateInvoice() {
       }
       saveStoredInvoices(all);
 
+      if (isGuest) await refreshGuestSession();
       alert(`Invoice ${isEditing ? "updated" : "created"} successfully.`);
       router.push("/app/invoices");
     } catch (err) {

@@ -13,6 +13,31 @@ function serializeInvoice(inv) {
   };
 }
 
+function getActorScope(req) {
+  if (req.actor?.type === "user" && req.actor.id) {
+    const userId = String(req.actor.id);
+    return {
+      type: "user",
+      id: userId,
+      where: { owner: userId },
+      createOwnerFields: { owner: userId, guestSessionId: null },
+      owns: (inv) => Boolean(inv.owner && String(inv.owner) === userId),
+    };
+  }
+  if (req.actor?.type === "guest" && req.actor.id) {
+    const guestId = String(req.actor.id);
+    return {
+      type: "guest",
+      id: guestId,
+      where: { guestSessionId: guestId, owner: null },
+      createOwnerFields: { owner: null, guestSessionId: guestId },
+      owns: (inv) =>
+        Boolean(!inv.owner && inv.guestSessionId && String(inv.guestSessionId) === guestId),
+    };
+  }
+  return null;
+}
+
 function normalizeStatus(status, fallback = "draft") {
   if (!status) return fallback;
   const s = String(status).trim().toLowerCase();
@@ -153,11 +178,11 @@ async function generateUniqueInvoiceNumber(attempts = 8) {
 // CREATE
 export async function createInvoice(req, res) {
   try {
-    const userId = req.userId;
-    if (!userId) {
+    const scope = getActorScope(req);
+    if (!scope) {
       return res.status(401).json({
         success: false,
-        message: "Authentication required",
+        message: "Authentication or guest session required",
       });
     }
 
@@ -206,7 +231,7 @@ export async function createInvoice(req, res) {
       invoiceNumberProvided || (await generateUniqueInvoiceNumber());
 
     const baseData = {
-      owner: userId,
+      ...scope.createOwnerFields,
       issueDate: body.issueDate || new Date().toISOString().slice(0, 10),
       dueDate: body.dueDate || "",
       fromBusinessName: body.fromBusinessName || "",
@@ -289,15 +314,15 @@ export async function createInvoice(req, res) {
 // GET ALL
 export async function getInvoices(req, res) {
   try {
-    const userId = req.userId;
-    if (!userId) {
+    const scope = getActorScope(req);
+    if (!scope) {
       return res.status(401).json({
         success: false,
-        message: "Authentication required.",
+        message: "Authentication or guest session required.",
       });
     }
 
-    const where = { owner: userId };
+    const where = { ...scope.where };
 
     if (req.query.status) where.status = String(req.query.status).toLowerCase();
     if (req.query.invoiceNumber)
@@ -338,11 +363,11 @@ export async function getInvoices(req, res) {
 // GET BY ID
 export async function getInvoiceById(req, res) {
   try {
-    const userId = req.userId;
-    if (!userId) {
+    const scope = getActorScope(req);
+    if (!scope) {
       return res.status(401).json({
         success: false,
-        message: "Authentication required.",
+        message: "Authentication or guest session required.",
       });
     }
 
@@ -359,7 +384,7 @@ export async function getInvoiceById(req, res) {
       });
     }
 
-    if (inv.owner && String(inv.owner) !== String(userId)) {
+    if (!scope.owns(inv)) {
       return res.status(403).json({
         success: false,
         message: "Forbidden",
@@ -382,11 +407,11 @@ export async function getInvoiceById(req, res) {
 // UPDATE
 export async function updateInvoice(req, res) {
   try {
-    const userId = req.userId;
-    if (!userId) {
+    const scope = getActorScope(req);
+    if (!scope) {
       return res.status(401).json({
         success: false,
-        message: "Authentication required.",
+        message: "Authentication or guest session required.",
       });
     }
 
@@ -395,8 +420,8 @@ export async function updateInvoice(req, res) {
 
     const existing = await prisma.invoice.findFirst({
       where: isUuidString(id)
-        ? { id, owner: userId }
-        : { invoiceNumber: id, owner: userId },
+        ? { id, ...scope.where }
+        : { invoiceNumber: id, ...scope.where },
     });
 
     if (!existing) {
@@ -515,11 +540,11 @@ export async function updateInvoice(req, res) {
 // DELETE
 export async function deleteInvoice(req, res) {
   try {
-    const userId = req.userId;
-    if (!userId) {
+    const scope = getActorScope(req);
+    if (!scope) {
       return res.status(401).json({
         success: false,
-        message: "Authentication required.",
+        message: "Authentication or guest session required.",
       });
     }
 
@@ -527,8 +552,8 @@ export async function deleteInvoice(req, res) {
 
     const found = await prisma.invoice.findFirst({
       where: isUuidString(id)
-        ? { id, owner: userId }
-        : { invoiceNumber: id, owner: userId },
+        ? { id, ...scope.where }
+        : { invoiceNumber: id, ...scope.where },
       select: { id: true },
     });
 

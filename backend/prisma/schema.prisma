@@ -20,6 +20,23 @@ model User {
   @@map("users")
 }
 
+model GuestSession {
+  id                String    @id @default(uuid())
+  tokenHash         String    @unique
+  ipAddress         String    @default("")
+  aiGenerationsUsed Int       @default(0)
+  aiGenerationLimit Int       @default(3)
+  expiresAt         DateTime
+  migratedToUserId  String?
+  revokedAt         DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+  invoices          Invoice[]
+
+  @@index([expiresAt])
+  @@map("guest_sessions")
+}
+
 model BusinessProfile {
   id                  String   @id @default(uuid())
   owner               String   @unique
@@ -43,36 +60,38 @@ model BusinessProfile {
 }
 
 model Invoice {
-  id               String   @id @default(uuid())
-  owner            String
-  user             User     @relation(fields: [owner], references: [id], onDelete: Cascade)
-  invoiceNumber    String   @unique
+  id               String        @id @default(uuid())
+  owner            String?
+  user             User?         @relation(fields: [owner], references: [id], onDelete: Cascade)
+  guestSessionId   String?
+  guestSession     GuestSession? @relation(fields: [guestSessionId], references: [id], onDelete: Cascade)
+  invoiceNumber    String        @unique
   issueDate        String
-  dueDate          String   @default("")
-  fromBusinessName String   @default("")
-  fromEmail        String   @default("")
-  fromAddress      String   @default("")
-  fromPhone        String   @default("")
-  fromTaxId        String   @default("")
-  client           Json     @default("{}")
-  items            Json     @default("[]")
-  currency         String   @default("USD")
-  status           String   @default("draft")
+  dueDate          String        @default("")
+  fromBusinessName String        @default("")
+  fromEmail        String        @default("")
+  fromAddress      String        @default("")
+  fromPhone        String        @default("")
+  fromTaxId        String        @default("")
+  client           Json          @default("{}")
+  items            Json          @default("[]")
+  currency         String        @default("USD")
+  status           String        @default("draft")
   logoDataUrl      String?
   stampDataUrl     String?
   signatureDataUrl String?
-  signatureName    String   @default("")
-  signatureTitle   String   @default("")
-  taxPercent       Float    @default(0)
-  subtotal         Float    @default(0)
-  tax              Float    @default(0)
-  total            Float    @default(0)
-  notes            String   @default("")
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  signatureName    String        @default("")
+  signatureTitle   String        @default("")
+  taxPercent       Float         @default(0)
+  subtotal         Float         @default(0)
+  tax              Float         @default(0)
+  total            Float         @default(0)
+  notes            String        @default("")
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
 
   @@index([owner])
+  @@index([guestSessionId])
   @@index([invoiceNumber])
   @@map("invoices")
 }
-

@@ -6,15 +6,17 @@ import { useAuth } from "@/context/AuthContext";
 import AppShell from "@/components/AppShell";
 
 export default function AppLayout({ children }) {
-  const { isSignedIn, isLoaded } = useAuth();
+  const { isSignedIn, isGuest, isLoaded } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
 
+  const hasAccess = isSignedIn || isGuest;
+
   useEffect(() => {
-    if (isLoaded && !isSignedIn) {
+    if (isLoaded && !hasAccess) {
       router.replace(`/login?from=${encodeURIComponent(pathname)}`);
     }
-  }, [isLoaded, isSignedIn, pathname, router]);
+  }, [isLoaded, hasAccess, pathname, router]);
 
   if (!isLoaded) {
     return (
@@ -24,7 +26,7 @@ export default function AppLayout({ children }) {
     );
   }
 
-  if (!isSignedIn) {
+  if (!hasAccess) {
     return null;
   }
 

@@ -8,12 +8,15 @@ import { useAuth } from "@/context/AuthContext";
 
 const Signup = () => {
   const router = useRouter();
-  const { register } = useAuth();
+  const { register, guestSession, guestToken, migrateGuestInvoices } = useAuth();
 
   const [form, setForm] = useState({ name: "", email: "", password: "" });
+  const [transferGuest, setTransferGuest] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  const hasGuestSession = Boolean(guestToken && guestSession);
 
   const onChange = (e) =>
     setForm((f) => ({ ...f, [e.target.name]: e.target.value }));
@@ -29,10 +32,14 @@ const Signup = () => {
 
     setSubmitting(true);
     const result = await register(form);
-    setSubmitting(false);
     if (result.ok) {
-      router.replace("/app/dashboard");
+      if (hasGuestSession && transferGuest) {
+        await migrateGuestInvoices(result.token);
+      }
+      setSubmitting(false);
+      router.replace("/app/invoices");
     } else {
+      setSubmitting(false);
       setError(result.error || "Registration failed");
     }
   };
@@ -104,6 +111,24 @@ const Signup = () => {
                 </button>
               </div>
             </div>
+
+            {hasGuestSession && (
+              <label className="flex items-start gap-2.5 rounded-lg border border-blue-200 bg-blue-50/70 p-3 text-sm text-blue-900 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={transferGuest}
+                  onChange={(e) => setTransferGuest(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-blue-300 text-blue-600 focus:ring-blue-500"
+                />
+                <span>
+                  Transfer my guest invoices
+                  {guestSession?.invoiceCount > 0
+                    ? ` (${guestSession.invoiceCount})`
+                    : ""}{" "}
+                  to this account
+                </span>
+              </label>
+            )}
 
             <button
               type="submit"

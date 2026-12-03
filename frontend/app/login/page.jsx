@@ -9,14 +9,17 @@ import { useAuth } from "@/context/AuthContext";
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { login } = useAuth();
+  const { login, guestSession, guestToken, migrateGuestInvoices } = useAuth();
 
   const redirectTo = searchParams.get("from") || "/app/dashboard";
 
   const [form, setForm] = useState({ email: "", password: "" });
+  const [transferGuest, setTransferGuest] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  const hasGuestSession = Boolean(guestToken && guestSession);
 
   const onChange = (e) =>
     setForm((f) => ({ ...f, [e.target.name]: e.target.value }));
@@ -26,10 +29,14 @@ function LoginForm() {
     setError("");
     setSubmitting(true);
     const result = await login(form);
-    setSubmitting(false);
     if (result.ok) {
+      if (hasGuestSession && transferGuest) {
+        await migrateGuestInvoices(result.token);
+      }
+      setSubmitting(false);
       router.replace(redirectTo);
     } else {
+      setSubmitting(false);
       setError(result.error || "Login failed");
     }
   };
@@ -84,6 +91,24 @@ function LoginForm() {
                 </button>
               </div>
             </div>
+
+            {hasGuestSession && (
+              <label className="flex items-start gap-2.5 rounded-lg border border-blue-200 bg-blue-50/70 p-3 text-sm text-blue-900 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={transferGuest}
+                  onChange={(e) => setTransferGuest(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-blue-300 text-blue-600 focus:ring-blue-500"
+                />
+                <span>
+                  Transfer my guest invoices
+                  {guestSession?.invoiceCount > 0
+                    ? ` (${guestSession.invoiceCount})`
+                    : ""}{" "}
+                  to this account
+                </span>
+              </label>
+            )}
 
             <button
               type="submit"

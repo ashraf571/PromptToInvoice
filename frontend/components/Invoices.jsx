@@ -242,21 +242,13 @@ function Pagination({ page, totalPages, onChange }) {
 /* ---------- Component ---------- */
 export default function InvoicesPage() {
     const router = useRouter();
-    const { getToken, isSignedIn } = useAuth();
-
-    // helper to obtain token (with a forceRefresh retry)
-    const obtainToken = useCallback(async () => {
-        if (typeof getToken !== "function") return null;
-        try {
-            let token = await getToken({ template: "default" }).catch(() => null);
-            if (!token) {
-                token = await getToken({ forceRefresh: true }).catch(() => null);
-            }
-            return token;
-        } catch {
-            return null;
-        }
-    }, [getToken]);
+    const {
+        getAuthHeaders,
+        isSignedIn,
+        isGuest,
+        updateGuestUsage,
+        refreshGuestSession,
+    } = useAuth();
 
     const [allInvoices, setAllInvoices] = useState([]);
     const [loading, setLoading] = useState(false);
@@ -277,21 +269,19 @@ export default function InvoicesPage() {
     const [aiOpen, setAiOpen] = useState(false);
     const [aiLoading, setAiLoading] = useState(false);
 
-    // fetch invoices from backend (auth-aware)
+    // fetch invoices from backend (supports authenticated user or guest session)
     const fetchInvoices = useCallback(async () => {
         setLoading(true);
         setError(null);
         try {
-            const token = await obtainToken();
-            const headers = { Accept: "application/json" };
-            if (token) headers["Authorization"] = `Bearer ${token}`;
+            const headers = { Accept: "application/json", ...getAuthHeaders() };
 
             const res = await fetch(`${API_BASE}/api/invoices`, {
                 method: "GET",
                 headers,
             });
             if (res.status === 401) {
-                setError("Unauthorized. Please sign in.");
+                setError("Session expired or unauthorized. Please sign in or start a free guest session.");
                 setAllInvoices([]);
                 setLoading(false);
                 return;
@@ -311,12 +301,12 @@ export default function InvoicesPage() {
         } finally {
             setLoading(false);
         }
-    }, [obtainToken]);
+    }, [getAuthHeaders]);
 
     useEffect(() => {
-        // load invoices on mount and whenever auth state changes
+        // load invoices on mount and whenever auth/guest state changes
         fetchInvoices();
-    }, [fetchInvoices, isSignedIn]);
+    }, [fetchInvoices, isSignedIn, isGuest]);
 
     // client-side filtering/sorting (same logic)
     const filtered = useMemo(() => {
@@ -415,9 +405,9 @@ export default function InvoicesPage() {
         if (!inv?.id) return;
         if (!confirm(`Delete invoice ${inv.id}? This cannot be undone.`)) return;
         try {
-            const token = await obtainToken();
-            if (!token) {
-                alert("Delete requires authentication. Please sign in.");
+            const authHeaders = getAuthHeaders();
+            if (!Object.keys(authHeaders).length) {
+                alert("Delete requires an active session. Please sign in.");
                 router.push("/login");
                 return;
             }
@@ -425,11 +415,11 @@ export default function InvoicesPage() {
                 `${API_BASE}/api/invoices/${encodeURIComponent(inv.id)}`,
                 {
                     method: "DELETE",
-                    headers: { Authorization: `Bearer ${token}` },
+                    headers: authHeaders,
                 }
             );
             if (res.status === 401) {
-                alert("Unauthorized. Please sign in.");
+                alert("Unauthorized or session expired. Please sign in.");
                 router.push("/login");
                 return;
             }
@@ -438,6 +428,7 @@ export default function InvoicesPage() {
                 throw new Error(json?.message || `Delete failed (${res.status})`);
             }
             await fetchInvoices();
+            if (isGuest) await refreshGuestSession();
             alert("Invoice deleted.");
         } catch (err) {
             console.error("deleteInvoice error:", err);
@@ -445,27 +436,29 @@ export default function InvoicesPage() {
         }
     }
 
-    // AI flow: call AI -> create invoice on backend (requires auth).
-    // NOTE: If the AI provider returns quota/429 (or any non-ok), this function throws
-    // an Error with a readable message — the modal will display it.
+    // AI flow: call AI -> create invoice on backend (works for both logged-in users and valid guest sessions).
     async function handleGenerateFromAI(rawText) {
         setAiLoading(true);
         try {
-            // Prefer server-side AI if available
             if (API_BASE) {
-                const token = await obtainToken();
+                const authHeaders = getAuthHeaders();
+                if (!Object.keys(authHeaders).length) {
+                    throw new Error(
+                        "Please sign in or start a free guest session to generate invoices with AI."
+                    );
+                }
+
                 const aiRes = await fetch(`${API_BASE}/api/ai/generate`, {
                     method: "POST",
                     headers: {
                         "Content-Type": "application/json",
-                        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                        ...authHeaders,
                     },
                     body: JSON.stringify({ prompt: rawText }),
                 });
 
                 const bodyText = await aiRes.text().catch(() => null);
 
-                // try parse JSON if possible
                 let bodyJson = null;
                 try {
                     bodyJson = bodyText ? JSON.parse(bodyText) : null;
@@ -473,26 +466,36 @@ export default function InvoicesPage() {
                     bodyJson = null;
                 }
 
-                // if server returned an error status: surface clear message (esp. 429/quota)
                 if (!aiRes.ok) {
+                    if (bodyJson?.usage) {
+                        updateGuestUsage(bodyJson.usage);
+                    }
                     const serverMessage =
                         (bodyJson && (bodyJson.message || bodyJson.detail)) ||
                         bodyText ||
                         `AI generate failed (${aiRes.status})`;
 
+                    if (bodyJson?.errorType === "GUEST_LIMIT_REACHED") {
+                        throw new Error(serverMessage);
+                    }
+
+                    if (aiRes.status === 401) {
+                        throw new Error(
+                            serverMessage ||
+                                "Your session has expired. Please sign in or start a new free session."
+                        );
+                    }
+
                     if (
                         aiRes.status === 429 ||
                         /quota|exhausted|resource_exhausted/i.test(serverMessage)
                     ) {
-                        // explicit quota message
-                        throw new Error(`AI provider quota/exhausted: ${serverMessage}`);
+                        throw new Error(serverMessage);
                     }
 
-                    // Other server errors
                     throw new Error(serverMessage);
                 }
 
-                // OK - parse AI invoice
                 const aiJson =
                     bodyJson ||
                     (await (async () => {
@@ -503,19 +506,22 @@ export default function InvoicesPage() {
                         }
                     })());
 
+                if (aiJson?.usage) {
+                    updateGuestUsage(aiJson.usage);
+                }
+
                 const aiInvoice = aiJson?.data || aiJson;
                 if (!aiInvoice) {
                     throw new Error("AI returned no invoice data (unexpected response).");
                 }
 
-                // Now send to create invoice endpoint (backend) if we have token (requires auth)
-                const tokenForCreate = await obtainToken();
-                if (tokenForCreate) {
+                const createHeaders = getAuthHeaders();
+                if (Object.keys(createHeaders).length) {
                     const createRes = await fetch(`${API_BASE}/api/invoices`, {
                         method: "POST",
                         headers: {
                             "Content-Type": "application/json",
-                            Authorization: `Bearer ${tokenForCreate}`,
+                            ...createHeaders,
                         },
                         body: JSON.stringify(aiInvoice),
                     });
@@ -538,14 +544,14 @@ export default function InvoicesPage() {
                         createJson?.data || createJson
                     );
                     await fetchInvoices();
+                    if (isGuest) await refreshGuestSession();
                     setAiOpen(false);
                     setNavState(saved.id, saved);
                     router.push(`/app/invoices/${saved.id}/edit`);
                     return;
                 } else {
-                    // no token: creation requires sign-in
                     throw new Error(
-                        "Creating invoice requires sign-in. Please sign in to save the AI-generated invoice."
+                        "Creating invoice requires an active session. Please sign in or start a free guest session."
                     );
                 }
             }

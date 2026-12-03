@@ -155,7 +155,7 @@ export default function InvoicePreview() {
   const { id } = useParams();
   const router = useRouter();
 
-  const { getToken } = useAuth();
+  const { getToken, getAuthHeaders, isSignedIn } = useAuth();
 
   // Next's router has no equivalent of react-router's `navigate(to, { state })`;
   // a freshly-created/edited invoice handed off from another page is bridged via
@@ -199,9 +199,7 @@ export default function InvoicePreview() {
       setLoadingInvoice(true);
       setInvoiceError(null);
       try {
-        const token = await obtainToken();
-        const headers = { Accept: "application/json" };
-        if (token) headers["Authorization"] = `Bearer ${token}`;
+        const headers = { Accept: "application/json", ...getAuthHeaders() };
 
         const res = await fetch(INVOICE_ENDPOINT(id), {
           method: "GET",
@@ -245,10 +243,11 @@ export default function InvoicePreview() {
     return () => {
       mounted = false;
     };
-  }, [id, invoiceFromState, obtainToken]);
+  }, [id, invoiceFromState, getAuthHeaders]);
 
 
   useEffect(() => {
+    if (!isSignedIn) return;
     let mounted = true;
     async function fetchProfile() {
       setProfileLoading(true);

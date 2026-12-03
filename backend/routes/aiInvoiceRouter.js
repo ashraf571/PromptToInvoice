@@ -1,10 +1,17 @@
 import express from "express";
 import { GoogleGenAI } from "@google/genai";
 import dotenv from "dotenv";
+import prisma from "../config/db.js";
+import { requireUserOrGuest } from "../middleware/requireAuth.js";
+import { aiIpLimiter, aiSessionLimiter } from "../middleware/rateLimit.js";
 
 dotenv.config();
 
 const aiInvoiceRouter = express.Router();
+const MAX_PROMPT_CHARS = Number(process.env.AI_MAX_PROMPT_CHARS || 4000);
+
+// All AI endpoints require either a logged-in user JWT or a verified guest session token
+aiInvoiceRouter.use(requireUserOrGuest);
 
 const API_KEY = process.env.GEMINI_API_KEY;
 
@@ -183,7 +190,7 @@ function extractJsonObject(text) {
   return text.slice(firstBrace, lastBrace + 1);
 }
 
-aiInvoiceRouter.post("/generate", async (req, res) => {
+aiInvoiceRouter.post("/generate", aiIpLimiter, aiSessionLimiter, async (req, res) => {
   try {
     if (!API_KEY) {
       return res.status(500).json({
@@ -193,15 +200,43 @@ aiInvoiceRouter.post("/generate", async (req, res) => {
     }
 
     const { prompt } = req.body || {};
+    const trimmedPrompt = typeof prompt === "string" ? prompt.trim() : "";
 
-    if (!prompt || !String(prompt).trim()) {
+    if (!trimmedPrompt) {
       return res.status(400).json({
         success: false,
         message: "Prompt text is required.",
       });
     }
 
-    const fullPrompt = buildInvoicePrompt(String(prompt).trim());
+    if (trimmedPrompt.length > MAX_PROMPT_CHARS) {
+      return res.status(413).json({
+        success: false,
+        errorType: "PROMPT_TOO_LONG",
+        message: `Prompt is too long. Maximum allowed length is ${MAX_PROMPT_CHARS} characters.`,
+      });
+    }
+
+    // Enforce per-session AI generation limit for guest users
+    const isGuest = req.actor?.type === "guest";
+    let guestSession = isGuest ? req.guestSession : null;
+
+    if (isGuest) {
+      if (guestSession.aiGenerationsUsed >= guestSession.aiGenerationLimit) {
+        return res.status(429).json({
+          success: false,
+          errorType: "GUEST_LIMIT_REACHED",
+          message: `You have reached the free guest limit of ${guestSession.aiGenerationLimit} AI-generated invoices. Sign up for a free account to continue.`,
+          usage: {
+            used: guestSession.aiGenerationsUsed,
+            limit: guestSession.aiGenerationLimit,
+            remaining: 0,
+          },
+        });
+      }
+    }
+
+    const fullPrompt = buildInvoicePrompt(trimmedPrompt);
 
     let lastError = null;
     let lastText = null;
@@ -279,10 +314,46 @@ aiInvoiceRouter.post("/generate", async (req, res) => {
       });
     }
 
+    let usage = null;
+    if (isGuest && guestSession) {
+      // Atomically increment only if still under limit and not revoked
+      const inc = await prisma.guestSession.updateMany({
+        where: {
+          id: guestSession.id,
+          revokedAt: null,
+          aiGenerationsUsed: { lt: guestSession.aiGenerationLimit },
+        },
+        data: {
+          aiGenerationsUsed: { increment: 1 },
+        },
+      });
+
+      if (inc.count === 0) {
+        return res.status(429).json({
+          success: false,
+          errorType: "GUEST_LIMIT_REACHED",
+          message: `You have reached the free guest limit of ${guestSession.aiGenerationLimit} AI-generated invoices. Sign up for a free account to continue.`,
+          usage: {
+            used: guestSession.aiGenerationLimit,
+            limit: guestSession.aiGenerationLimit,
+            remaining: 0,
+          },
+        });
+      }
+
+      const nextUsed = guestSession.aiGenerationsUsed + 1;
+      usage = {
+        used: nextUsed,
+        limit: guestSession.aiGenerationLimit,
+        remaining: Math.max(0, guestSession.aiGenerationLimit - nextUsed),
+      };
+    }
+
     return res.status(200).json({
       success: true,
       model: usedModel,
       data,
+      ...(usage ? { usage } : {}),
     });
   } catch (err) {
     console.error("AI invoice generation error:", err);

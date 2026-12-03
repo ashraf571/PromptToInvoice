@@ -1,19 +1,31 @@
 "use client";
 
-import React from 'react'
+import React, { useState } from 'react'
 import { useRouter } from 'next/navigation';
 import { heroStyles } from '@/assets/dummyStyles';
-import { SignedIn, SignedOut } from '@/context/AuthContext';
+import { SignedIn, SignedOut, useAuth } from '@/context/AuthContext';
 
 const Hero = () => {
   const router = useRouter();
+  const { startGuestSession } = useAuth();
+  const [startingGuest, setStartingGuest] = useState(false);
+  const [guestError, setGuestError] = useState("");
 
   const handleSignedInPrimary = () => {
     router.push("/app/create-invoice");
   };
 
-  const handleSignedOutPrimary = () => {
-    router.push("/signup");
+  const handleSignedOutPrimary = async () => {
+    if (startingGuest) return;
+    setGuestError("");
+    setStartingGuest(true);
+    const result = await startGuestSession();
+    setStartingGuest(false);
+    if (result.ok) {
+      router.push("/app/invoices");
+    } else {
+      setGuestError(result.error || "Unable to start free session. Please sign up instead.");
+    }
   };
 
   return (
@@ -85,11 +97,12 @@ const Hero = () => {
                   <button
                     type='button'
                     onClick={handleSignedOutPrimary}
+                    disabled={startingGuest}
                     className={heroStyles.primaryButton}
                   >
                     <div className={heroStyles.primaryButtonOverlay}></div>
                     <span className={heroStyles.previewButtonText}>
-                      Start Creating Free
+                      {startingGuest ? "Starting Free Session..." : "Start Creating Free"}
                     </span>
                     <svg
                       className={heroStyles.primaryButtonIcon}
@@ -116,6 +129,9 @@ const Hero = () => {
                   </svg>
                 </a>
               </div>
+              {guestError && (
+                <p className="mt-3 text-sm text-red-600">{guestError}</p>
+              )}
 
               {/* Features */}
               <div className={heroStyles.featuresGrid}>

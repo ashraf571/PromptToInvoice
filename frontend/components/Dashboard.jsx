@@ -55,7 +55,7 @@ function formatDate(dateInput) {
 
 const Dashboard = () => {
   const router = useRouter();
-  const { getToken, isSignedIn } = useAuth();
+  const { getToken, getAuthHeaders, isSignedIn, isGuest } = useAuth();
 
   const obtainToken = useCallback(async () => {
     if (typeof getToken !== "function") return null;
@@ -80,9 +80,7 @@ const Dashboard = () => {
     setError(null);
 
     try {
-      const token = await obtainToken();
-      const headers = { Accept: "application/json" };
-      if (token) headers["Authorization"] = `Bearer ${token}`;
+      const headers = { Accept: "application/json", ...getAuthHeaders() };
 
       const res = await fetch(`${API_BASE_URL}/api/invoices`, { method: "GET", headers });
 
@@ -125,9 +123,10 @@ const Dashboard = () => {
     } finally {
       setLoading(false);
     }
-  }, [obtainToken]);
+  }, [getAuthHeaders]);
 
   const fetchBusinessProfile = useCallback(async () => {
+    if (!isSignedIn) return;
     try {
       const token = await obtainToken();
       if (!token) return;
@@ -159,7 +158,7 @@ const Dashboard = () => {
 
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
-  }, [fetchInvoices, fetchBusinessProfile, isSignedIn]);
+  }, [fetchInvoices, fetchBusinessProfile, isSignedIn, isGuest]);
 
   const kpis = useMemo(() => {
     const totalInvoices = storedInvoices.length;
